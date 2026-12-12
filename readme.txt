@@ -4,7 +4,7 @@ Tags: internal links, seo, ai, gemini, embeddings, content
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.13.0
+Stable tag: 2.14.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,7 +37,50 @@ Features:
 4. Click **Index Existing Posts** on the dashboard to run the initial scan.
 5. Open **Link Opportunities** and use **Prepare all pending anchors**, then review.
 
+== REST API ==
+
+Manage a site from outside WordPress — useful for running a fleet from one dashboard instead of
+logging into each wp-admin.
+
+**Authentication.** Every route requires an administrator (`manage_options`). Use a WordPress
+Application Password (Users -> Profile -> Application Passwords) as HTTP Basic auth, over HTTPS:
+
+    curl -u "admin:xxxx xxxx xxxx xxxx xxxx xxxx" https://site.com/wp-json/aiil/v1/health
+
+Application Passwords are used rather than a plugin-specific token because they are per-site,
+individually revocable, never reuse the account password, and are enforced by WordPress itself.
+
+**GET /wp-json/aiil/v1/health** — the "is this site OK?" call. `ok` is true only when the index is
+genuinely complete: it verifies passages really exist rather than trusting the indexed marker.
+`issues` may contain no_api_key, posts_not_indexed, indexed_without_passages, failed_jobs,
+rate_limited, wp_cron_disabled.
+
+**GET /wp-json/aiil/v1/settings** — current settings. The API key is never returned; you get
+`api_key_set` and `api_key_last4` instead.
+
+**POST /wp-json/aiil/v1/settings** — partial update; only the keys you send change. Pass
+`"verify": true` with an `api_key` to make one tiny embedding call and confirm the key works
+BEFORE it is stored, so a fleet rollout cannot quietly install a dead key.
+
+    curl -u "admin:APP_PASSWORD" -H "Content-Type: application/json" \
+      -d '{"api_key":"AIza...","verify":true}' \
+      https://site.com/wp-json/aiil/v1/settings
+
+**POST /wp-json/aiil/v1/index** — start indexing. `mode` is `index_only` (default: embeddings for
+the existing library, no link suggestions for it) or `full` (the whole pipeline). Unchanged posts
+are skipped when the worker reaches them.
+
+**POST /wp-json/aiil/v1/queue/run** — process one batch now (`limit`, 1-100, default 20). Lets an
+external scheduler drive a site directly, which matters because WP-Cron only fires on page visits,
+so a low-traffic site can otherwise sit on a full queue indefinitely. Repeat until `done` is true.
+
 == Changelog ==
+
+= 2.14.0 =
+* New REST API (namespace aiil/v1) for managing a site from another application: GET /health, GET and POST /settings, POST /index, POST /queue/run. Built for running a fleet from one place instead of logging into each wp-admin. See the REST API section above.
+* Every route requires an administrator and authenticates with a WordPress Application Password over HTTPS. No plugin-specific token is introduced: Application Passwords are per-site, individually revocable and never reuse the account password.
+* The API key is write-only over REST — it is never returned by any endpoint (you get a set-flag and its last 4 characters). Writing a key accepts "verify": true, which makes one tiny embedding call to prove the key works before storing it, so a rollout across many sites cannot quietly install a dead key.
+* POST /queue/run lets an external scheduler drive the queue, which matters because WP-Cron only fires on page visits.
 
 = 2.13.0 =
 * New "Index health" panel on the Dashboard answers "is indexing actually done?" with evidence rather than a status flag. It verifies passages really exist rather than trusting the indexed marker, so it catches the case where a post is marked indexed but has no passages behind it — posts in that state cannot host a link and quietly fail every suggestion as "Low relevance". Shows fully-indexed vs not-yet-indexed vs broken, plus failed jobs.

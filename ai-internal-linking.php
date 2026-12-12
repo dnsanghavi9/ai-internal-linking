@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       AI Internal Linking
  * Description:       Retrieval-based internal linking. Embeds every post at the passage level, matches posts by semantic similarity, and grounds each link anchor in a real source sentence. No topic lists, no per-niche configuration.
- * Version:           2.13.0
+ * Version:           2.14.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Sanghavi Devarsh
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'AIIL_VERSION', '2.13.0' );
+define( 'AIIL_VERSION', '2.14.0' );
 define( 'AIIL_PLUGIN_FILE', __FILE__ );
 define( 'AIIL_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'AIIL_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -55,6 +55,7 @@ require_once AIIL_PLUGIN_DIR . 'includes/class-aiil-export.php';
 require_once AIIL_PLUGIN_DIR . 'includes/class-aiil-eval.php';
 require_once AIIL_PLUGIN_DIR . 'includes/class-aiil-health.php';
 require_once AIIL_PLUGIN_DIR . 'includes/class-aiil-hooks.php';
+require_once AIIL_PLUGIN_DIR . 'includes/class-aiil-rest.php';
 require_once AIIL_PLUGIN_DIR . 'includes/class-aiil-plugin.php';
 require_once AIIL_PLUGIN_DIR . 'admin/class-aiil-admin.php';
 
@@ -65,6 +66,9 @@ register_activation_hook( __FILE__, array( 'AIIL_Activator', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'AIIL_Deactivator', 'deactivate' ) );
 
 add_action( 'plugins_loaded', array( 'AIIL_Plugin', 'instance' ) );
+
+// REST API for managing this site from outside WordPress (fleet control).
+AIIL_REST::init();
 
 // Self-updating (no-op until AIIL_GITHUB_REPO / AIIL_UPDATE_JSON_URL is set).
 AIIL_Updater::init();
