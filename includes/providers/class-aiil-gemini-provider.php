@@ -10,8 +10,15 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 	const BATCH_ENDPOINT     = 'https://generativelanguage.googleapis.com/v1beta/models/%s:batchEmbedContents';
 	const EMBED_MODEL        = 'gemini-embedding-001';
 	const EMBED_DIMENSIONS   = 768;
-	/** Texts per embedding request. Keeps payloads small on long posts (filterable). */
-	const EMBED_BATCH_SIZE   = 20;
+	/**
+	 * Texts per embedding request (filterable via aiil_embed_batch_size).
+	 *
+	 * Passages are capped at 500 characters (~125 tokens) and the model's documented limit is
+	 * 2,048 tokens PER TEXT, so a request of this size is nowhere near any per-text or payload
+	 * limit. It is deliberately large: requests-per-minute, not tokens, is the quota a fleet
+	 * sharing one API key runs out of first.
+	 */
+	const EMBED_BATCH_SIZE   = 100;
 
 	protected $api_key;
 	protected $model;

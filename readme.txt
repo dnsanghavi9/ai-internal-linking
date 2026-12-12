@@ -4,7 +4,7 @@ Tags: internal links, seo, ai, gemini, embeddings, content
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.15.0
+Stable tag: 2.16.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,6 +80,12 @@ external scheduler drive a site directly, which matters because WP-Cron only fir
 so a low-traffic site can otherwise sit on a full queue indefinitely. Repeat until `done` is true.
 
 == Changelog ==
+
+= 2.16.0 =
+* Indexing now embeds SEVERAL posts per request instead of one. A typical post has ~13 passages, so embedding it alone left most of a request empty and a site made roughly one API request per post. Posts are now grouped (new "Posts Per Embedding Call" setting, default 5) and the request size raised to 100 texts, cutting embedding requests about 5x for the same number of tokens.
+* This targets requests-per-minute, which is the quota a fleet sharing one API key exhausts first — typical usage shows RPM maxed out while tokens-per-minute sits around a third of its limit.
+* Safe by construction: vectors are matched back to each post by offset and the count is verified before use, they are keyed by content hash so a post edited mid-run is re-embedded rather than given stale vectors, and any failure falls back to embedding each post on its own exactly as before. Set the value to 1 to restore the old behaviour.
+* Note: Google does not document whether one batchEmbedContents call counts as a single request or as one per text against RPM. Grouping reduces HTTP round trips (and therefore indexing time) either way; whether it also reduces RPM depends on that accounting, so watch your AI Studio rate-limit page after upgrading.
 
 = 2.15.0 =
 * New REST endpoint POST /wp-json/aiil/v1/queue/retry-failed — the REST equivalent of the Dashboard's "Retry failed jobs" button, so a fleet controller can recover abandoned jobs without opening wp-admin. Returns how many were requeued and clears any rate-limit pause.
