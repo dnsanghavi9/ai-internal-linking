@@ -4,7 +4,7 @@ Tags: internal links, seo, ai, gemini, embeddings, content
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.14.0
+Stable tag: 2.15.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -70,11 +70,19 @@ BEFORE it is stored, so a fleet rollout cannot quietly install a dead key.
 the existing library, no link suggestions for it) or `full` (the whole pipeline). Unchanged posts
 are skipped when the worker reaches them.
 
+**POST /wp-json/aiil/v1/queue/retry-failed** — put failed jobs back in the queue with a fresh
+attempt budget (the REST equivalent of the Dashboard button). A job that failed three times,
+typically while the key was throttled, is otherwise abandoned permanently, and an unindexed post
+can neither give nor receive links. Also clears any rate-limit pause. Returns `requeued`.
+
 **POST /wp-json/aiil/v1/queue/run** — process one batch now (`limit`, 1-100, default 20). Lets an
 external scheduler drive a site directly, which matters because WP-Cron only fires on page visits,
 so a low-traffic site can otherwise sit on a full queue indefinitely. Repeat until `done` is true.
 
 == Changelog ==
+
+= 2.15.0 =
+* New REST endpoint POST /wp-json/aiil/v1/queue/retry-failed — the REST equivalent of the Dashboard's "Retry failed jobs" button, so a fleet controller can recover abandoned jobs without opening wp-admin. Returns how many were requeued and clears any rate-limit pause.
 
 = 2.14.0 =
 * New REST API (namespace aiil/v1) for managing a site from another application: GET /health, GET and POST /settings, POST /index, POST /queue/run. Built for running a fleet from one place instead of logging into each wp-admin. See the REST API section above.

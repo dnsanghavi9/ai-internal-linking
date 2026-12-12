@@ -112,6 +112,16 @@ class AIIL_REST {
 
 		register_rest_route(
 			self::NAMESPACE_V1,
+			'/queue/retry-failed',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array( __CLASS__, 'retry_failed' ),
+				'permission_callback' => $auth,
+			)
+		);
+
+		register_rest_route(
+			self::NAMESPACE_V1,
 			'/queue/run',
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
@@ -276,6 +286,27 @@ class AIIL_REST {
 				// Posts whose content has not changed are skipped by the worker, so `queued` is
 				// how many were enqueued, not how many will be re-embedded.
 				'note'       => 'Unchanged posts are skipped when the worker reaches them. Drive the queue with POST /queue/run, or let WP-Cron work through it.',
+			)
+		);
+	}
+
+	/**
+	 * Put failed jobs back in the queue with a fresh attempt budget — the REST equivalent of the
+	 * Dashboard's "Retry failed jobs" button.
+	 *
+	 * A job that failed three times (typically while the API key was throttled) is otherwise
+	 * abandoned permanently, and an unindexed post can neither give nor receive links. Also
+	 * clears any rate-limit pause so the worker can start again immediately.
+	 */
+	public static function retry_failed( $request ) {
+		$requeued = AIIL_Queue::retry_failed();
+		$counts   = AIIL_Queue::counts();
+
+		return rest_ensure_response(
+			array(
+				'requeued' => (int) $requeued,
+				'queue'    => $counts,
+				'note'     => 'Requeued jobs are pending. Drive them with POST /queue/run, or let WP-Cron work through them.',
 			)
 		);
 	}
