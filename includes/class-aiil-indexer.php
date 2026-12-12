@@ -34,34 +34,67 @@ class AIIL_Indexer {
 			return array();
 		}
 
-		// Split on blank lines first (paragraphs), then break very long paragraphs at
-		// sentence boundaries so each passage is a focused, embeddable unit.
+		$max_chars = self::passage_max_chars();
+
+		// Pack paragraphs into passages up to the size cap, breaking any single paragraph that
+		// exceeds it at sentence boundaries. Bigger passages mean fewer texts to embed and so
+		// fewer API requests; smaller ones give more precise link placement, because the chosen
+		// passage is the exact span a link is anchored in.
 		$paragraphs = preg_split( '/\n\s*\n/u', $text );
-		$passages   = array();
+		$chunks     = array();
 		foreach ( $paragraphs as $p ) {
 			$p = trim( preg_replace( '/\s+/u', ' ', $p ) );
 			if ( mb_strlen( $p ) < 25 ) {
 				continue; // skip tiny fragments (headings, captions)
 			}
-			if ( mb_strlen( $p ) <= 500 ) {
-				$passages[] = $p;
+			if ( mb_strlen( $p ) <= $max_chars ) {
+				$chunks[] = $p;
 				continue;
 			}
 			$sentences = preg_split( '/(?<=[.!?])\s+/u', $p );
 			$buffer    = '';
 			foreach ( $sentences as $s ) {
-				if ( mb_strlen( $buffer ) + mb_strlen( $s ) > 500 && '' !== $buffer ) {
-					$passages[] = trim( $buffer );
-					$buffer     = '';
+				if ( mb_strlen( $buffer ) + mb_strlen( $s ) > $max_chars && '' !== $buffer ) {
+					$chunks[] = trim( $buffer );
+					$buffer   = '';
 				}
 				$buffer .= ' ' . $s;
 			}
 			if ( '' !== trim( $buffer ) ) {
-				$passages[] = trim( $buffer );
+				$chunks[] = trim( $buffer );
 			}
 		}
 
+		// Merge consecutive paragraphs that fit together. Paragraph boundaries are kept inside
+		// the passage so the text still reads naturally to the model and to anchor selection.
+		$passages = array();
+		$buffer   = '';
+		foreach ( $chunks as $chunk ) {
+			if ( '' !== $buffer && mb_strlen( $buffer ) + mb_strlen( $chunk ) + 2 > $max_chars ) {
+				$passages[] = $buffer;
+				$buffer     = '';
+			}
+			$buffer .= ( '' === $buffer ? '' : "\n\n" ) . $chunk;
+		}
+		if ( '' !== trim( $buffer ) ) {
+			$passages[] = trim( $buffer );
+		}
+
 		return array_slice( array_values( array_filter( $passages ) ), 0, self::MAX_PASSAGES );
+	}
+
+	/**
+	 * Maximum characters per passage, from the passage_max_tokens setting.
+	 *
+	 * Converted at a deliberately pessimistic 3 characters per token. gemini-embedding-001
+	 * documents a hard limit of 2,048 tokens PER TEXT, and prose runs 3-4 chars/token depending
+	 * on density — using 3 means even the densest text stays under the limit, so a passage is
+	 * never silently truncated by the API.
+	 */
+	public static function passage_max_chars() {
+		$tokens = (int) AIIL_Settings::get( 'passage_max_tokens', 1900 );
+		$tokens = max( 100, min( 2000, $tokens ) );
+		return $tokens * 3;
 	}
 
 	/**

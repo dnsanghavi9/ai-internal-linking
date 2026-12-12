@@ -24,6 +24,7 @@ class AIIL_Settings {
 			'rerank_budget'       => 8,    // max AI verify calls per source (backfills until max_outgoing_links kept)
 			'rerank_candidates_per_call' => 1, // judge N candidates per API call (1 = one at a time)
 			'embed_posts_per_call'=> 5,    // embed N posts together per set of requests (1 = one post at a time)
+			'passage_max_tokens'  => 1900, // max size of one passage; bigger = fewer API requests, coarser placement
 			'rerank_pair_min'     => 75,   // 0-100; pair usefulness below this -> reject
 			'rerank_anchor_min'   => 70,   // 0-100; safety floor only — the AI picks the anchor, so
 			                               // this should stay low. Below it -> needs a human.
@@ -91,6 +92,7 @@ class AIIL_Settings {
 		$out['rerank_budget']       = min( 20, max( 1, (int) ( $input['rerank_budget'] ?? 8 ) ) );
 		$out['rerank_candidates_per_call'] = min( 20, max( 1, (int) ( $input['rerank_candidates_per_call'] ?? 1 ) ) );
 		$out['embed_posts_per_call'] = min( 25, max( 1, (int) ( $input['embed_posts_per_call'] ?? 5 ) ) );
+		$out['passage_max_tokens']   = min( 2000, max( 100, (int) ( $input['passage_max_tokens'] ?? 1900 ) ) );
 		$out['rerank_pair_min']     = min( 100, max( 0, (int) ( $input['rerank_pair_min'] ?? 75 ) ) );
 		$out['rerank_anchor_min']   = min( 100, max( 0, (int) ( $input['rerank_anchor_min'] ?? 70 ) ) );
 		$out['bold_links']          = empty( $input['bold_links'] ) ? 0 : 1;

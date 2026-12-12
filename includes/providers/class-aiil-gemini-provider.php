@@ -83,7 +83,10 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		foreach ( $texts as $t ) {
 			$requests[] = array(
 				'model'                => 'models/' . $model,
-				'content'              => array( 'parts' => array( array( 'text' => mb_substr( (string) $t, 0, 8000 ) ) ) ),
+				// Hard safety net: gemini-embedding-001 accepts at most 2,048 tokens per text.
+				// At ~3 chars/token for dense prose, 8,000 characters could exceed that and be
+				// silently truncated by the API, so clamp below the limit here too.
+				'content'              => array( 'parts' => array( array( 'text' => mb_substr( (string) $t, 0, 6000 ) ) ) ),
 				'taskType'             => 'SEMANTIC_SIMILARITY',
 				'outputDimensionality' => $dims,
 			);
