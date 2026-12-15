@@ -183,34 +183,11 @@ class AIIL_Queue {
 			$processed = 0;
 			$leftover  = array();
 
-			$per_call = (int) AIIL_Settings::get( 'embed_posts_per_call', 5 );
-
 			foreach ( $jobs as $i => $job ) {
 				if ( ( time() - $start ) >= $budget ) {
 					$leftover = array_slice( $jobs, $i );
 					break;
 				}
-
-				// Embed this post together with the next few waiting posts, in one set of
-				// requests. A single post rarely fills a request on its own, so one-post-per-call
-				// burns requests-per-minute — the quota a fleet sharing a key exhausts first.
-				// Priming never throws; if it fails each post simply embeds itself as before.
-				if ( self::JOB_INDEX_POST === $job->job_type && $per_call > 1 && ! AIIL_Indexer::has_primed( (int) $job->post_id ) ) {
-					$group = array();
-					foreach ( array_slice( $jobs, $i ) as $later ) {
-						if ( self::JOB_INDEX_POST !== $later->job_type ) {
-							continue;
-						}
-						$group[] = (int) $later->post_id;
-						if ( count( $group ) >= $per_call ) {
-							break;
-						}
-					}
-					if ( count( $group ) > 1 ) {
-						AIIL_Indexer::prime_embeddings( $group );
-					}
-				}
-
 				self::dispatch( $job );
 				$processed++;
 			}

@@ -10,15 +10,8 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 	const BATCH_ENDPOINT     = 'https://generativelanguage.googleapis.com/v1beta/models/%s:batchEmbedContents';
 	const EMBED_MODEL        = 'gemini-embedding-001';
 	const EMBED_DIMENSIONS   = 768;
-	/**
-	 * Texts per embedding request (filterable via aiil_embed_batch_size).
-	 *
-	 * Passages are capped at 500 characters (~125 tokens) and the model's documented limit is
-	 * 2,048 tokens PER TEXT, so a request of this size is nowhere near any per-text or payload
-	 * limit. It is deliberately large: requests-per-minute, not tokens, is the quota a fleet
-	 * sharing one API key runs out of first.
-	 */
-	const EMBED_BATCH_SIZE   = 100;
+	/** Texts per embedding request. Keeps payloads small on long posts (filterable). */
+	const EMBED_BATCH_SIZE   = 20;
 
 	protected $api_key;
 	protected $model;
@@ -52,6 +45,17 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 	 * small and predictable, and a failure only affects that chunk. Vectors are returned in the
 	 * original order, one per input — callers rely on that alignment.
 	 */
+	/**
+	 * Build an exception for a non-2xx response, marking it when the status really is the API
+	 * throttling us. The queue keys its backoff off that marker rather than guessing from the
+	 * message text, so an ordinary 400 can never masquerade as a rate limit (or the reverse).
+	 */
+	protected static function http_error( $label, $code, $raw, $len = 300 ) {
+		$code   = (int) $code;
+		$marker = ( 429 === $code || 503 === $code ) ? AIIL_Queue::RATE_LIMIT_MARKER . ' ' : '';
+		return new Exception( $marker . $label . ' HTTP ' . $code . ': ' . mb_substr( (string) $raw, 0, $len ) );
+	}
+
 	public function embed_batch( array $texts ) {
 		if ( empty( $this->api_key ) ) {
 			throw new Exception( 'Gemini API key is not configured.' );
@@ -74,17 +78,6 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		return $out;
 	}
 
-	/**
-	 * Build an exception for a non-2xx response, marking it when the status really is the API
-	 * throttling us. The queue keys its backoff off that marker rather than guessing from the
-	 * message text, so an ordinary 400 can never masquerade as a rate limit (or the reverse).
-	 */
-	protected static function http_error( $label, $code, $raw, $len = 300 ) {
-		$code   = (int) $code;
-		$marker = ( 429 === $code || 503 === $code ) ? AIIL_Queue::RATE_LIMIT_MARKER . ' ' : '';
-		return new Exception( $marker . $label . ' HTTP ' . $code . ': ' . mb_substr( (string) $raw, 0, $len ) );
-	}
-
 	protected function embed_chunk( array $texts ) {
 		$model = $this->embed_model();
 		$dims  = $this->dimensions();
@@ -94,10 +87,7 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		foreach ( $texts as $t ) {
 			$requests[] = array(
 				'model'                => 'models/' . $model,
-				// Hard safety net: gemini-embedding-001 accepts at most 2,048 tokens per text.
-				// At ~3 chars/token for dense prose, 8,000 characters could exceed that and be
-				// silently truncated by the API, so clamp below the limit here too.
-				'content'              => array( 'parts' => array( array( 'text' => mb_substr( (string) $t, 0, 6000 ) ) ) ),
+				'content'              => array( 'parts' => array( array( 'text' => mb_substr( (string) $t, 0, 8000 ) ) ) ),
 				'taskType'             => 'SEMANTIC_SIMILARITY',
 				'outputDimensionality' => $dims,
 			);

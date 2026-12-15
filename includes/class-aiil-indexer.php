@@ -34,67 +34,34 @@ class AIIL_Indexer {
 			return array();
 		}
 
-		$max_chars = self::passage_max_chars();
-
-		// Pack paragraphs into passages up to the size cap, breaking any single paragraph that
-		// exceeds it at sentence boundaries. Bigger passages mean fewer texts to embed and so
-		// fewer API requests; smaller ones give more precise link placement, because the chosen
-		// passage is the exact span a link is anchored in.
+		// Split on blank lines first (paragraphs), then break very long paragraphs at
+		// sentence boundaries so each passage is a focused, embeddable unit.
 		$paragraphs = preg_split( '/\n\s*\n/u', $text );
-		$chunks     = array();
+		$passages   = array();
 		foreach ( $paragraphs as $p ) {
 			$p = trim( preg_replace( '/\s+/u', ' ', $p ) );
 			if ( mb_strlen( $p ) < 25 ) {
 				continue; // skip tiny fragments (headings, captions)
 			}
-			if ( mb_strlen( $p ) <= $max_chars ) {
-				$chunks[] = $p;
+			if ( mb_strlen( $p ) <= 500 ) {
+				$passages[] = $p;
 				continue;
 			}
 			$sentences = preg_split( '/(?<=[.!?])\s+/u', $p );
 			$buffer    = '';
 			foreach ( $sentences as $s ) {
-				if ( mb_strlen( $buffer ) + mb_strlen( $s ) > $max_chars && '' !== $buffer ) {
-					$chunks[] = trim( $buffer );
-					$buffer   = '';
+				if ( mb_strlen( $buffer ) + mb_strlen( $s ) > 500 && '' !== $buffer ) {
+					$passages[] = trim( $buffer );
+					$buffer     = '';
 				}
 				$buffer .= ' ' . $s;
 			}
 			if ( '' !== trim( $buffer ) ) {
-				$chunks[] = trim( $buffer );
+				$passages[] = trim( $buffer );
 			}
-		}
-
-		// Merge consecutive paragraphs that fit together. Paragraph boundaries are kept inside
-		// the passage so the text still reads naturally to the model and to anchor selection.
-		$passages = array();
-		$buffer   = '';
-		foreach ( $chunks as $chunk ) {
-			if ( '' !== $buffer && mb_strlen( $buffer ) + mb_strlen( $chunk ) + 2 > $max_chars ) {
-				$passages[] = $buffer;
-				$buffer     = '';
-			}
-			$buffer .= ( '' === $buffer ? '' : "\n\n" ) . $chunk;
-		}
-		if ( '' !== trim( $buffer ) ) {
-			$passages[] = trim( $buffer );
 		}
 
 		return array_slice( array_values( array_filter( $passages ) ), 0, self::MAX_PASSAGES );
-	}
-
-	/**
-	 * Maximum characters per passage, from the passage_max_tokens setting.
-	 *
-	 * Converted at a deliberately pessimistic 3 characters per token. gemini-embedding-001
-	 * documents a hard limit of 2,048 tokens PER TEXT, and prose runs 3-4 chars/token depending
-	 * on density — using 3 means even the densest text stays under the limit, so a passage is
-	 * never silently truncated by the API.
-	 */
-	public static function passage_max_chars() {
-		$tokens = (int) AIIL_Settings::get( 'passage_max_tokens', 1900 );
-		$tokens = max( 100, min( 2000, $tokens ) );
-		return $tokens * 3;
 	}
 
 	/**
@@ -128,8 +95,16 @@ class AIIL_Indexer {
 			// by an older build could carry a count with no rows behind it; re-indexing would
 			// then skip it forever and it could never produce a usable link. Verifying here means
 			// a plain re-index repairs such a site — no need to clear plugin data.
-			if ( self::is_up_to_date( $post_id, $content_hash ) ) {
-				return array( 'passage_count' => (int) $existing->passage_count, 'skipped' => true );
+			global $wpdb;
+			$actual = (int) $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COUNT(*) FROM " . AIIL_DB::passages_table() . " WHERE post_id = %d AND blog_id = %d",
+					$post_id,
+					get_current_blog_id()
+				)
+			);
+			if ( $actual > 0 ) {
+				return array( 'passage_count' => $actual, 'skipped' => true );
 			}
 			AIIL_Logger::warning(
 				'Stored passage count had no passages behind it — re-indexing',
@@ -137,13 +112,9 @@ class AIIL_Indexer {
 			);
 		}
 
-		// Embed the title first, then the body passages. If this post was embedded as part of a
-		// group earlier in the tick, reuse those vectors instead of paying for a second request.
+		// Embed the title first, then the body passages, in one batch.
 		$embed_input = array_merge( array( $title ), $passages );
-		$vectors     = self::take_primed( $post_id, $content_hash );
-		if ( null === $vectors ) {
-			$vectors = self::provider()->embed_batch( $embed_input );
-		}
+		$vectors     = self::provider()->embed_batch( $embed_input );
 		$doc_vector  = AIIL_Vector::mean( $vectors ); // includes the title vector
 		if ( null === $doc_vector ) {
 			throw new Exception( 'No embeddings returned for post ' . $post_id );
@@ -276,142 +247,6 @@ class AIIL_Indexer {
 			'passages'    => $total_passages,
 			'failed_jobs' => $failed,
 		);
-	}
-
-	/**
-	 * Vectors computed ahead of time by prime_embeddings(), keyed by post id.
-	 * Request-scoped only — never persisted, so it cannot go stale between runs.
-	 *
-	 * @var array<int,array{hash:string,vectors:array}>
-	 */
-	protected static $primed = array();
-
-	public static function has_primed( $post_id ) {
-		return isset( self::$primed[ (int) $post_id ] );
-	}
-
-	/**
-	 * Embed SEVERAL posts in one set of requests.
-	 *
-	 * Indexing a post on its own sends title + passages as a request that is usually only part
-	 * full (a typical post has ~13 passages against a 100-text request), so a site makes roughly
-	 * one HTTP request per post. Filling each request from several posts cuts the request count
-	 * several-fold, which matters because request-per-minute — not tokens — is what a fleet
-	 * sharing one API key runs out of first.
-	 *
-	 * Never throws: if anything goes wrong the cache is simply left empty and each post falls
-	 * back to embedding itself, exactly as before.
-	 */
-	public static function prime_embeddings( array $post_ids ) {
-		$inputs = array();   // post_id => array( 'hash' => string, 'texts' => string[] )
-		$flat   = array();
-		$map    = array();   // post_id => array( offset, count )
-
-		foreach ( array_unique( array_map( 'intval', $post_ids ) ) as $pid ) {
-			if ( isset( self::$primed[ $pid ] ) ) {
-				continue;
-			}
-			$prepared = self::prepare_embed_input( $pid );
-			if ( null === $prepared ) {
-				continue; // not indexable, or already up to date — don't pay to embed it
-			}
-			$map[ $pid ]    = array( count( $flat ), count( $prepared['texts'] ) );
-			$inputs[ $pid ] = $prepared;
-			foreach ( $prepared['texts'] as $t ) {
-				$flat[] = $t;
-			}
-		}
-
-		if ( count( $inputs ) < 2 ) {
-			return 0; // nothing to gain from grouping a single post
-		}
-
-		try {
-			$vectors = self::provider()->embed_batch( $flat );
-		} catch ( Exception $e ) {
-			// Fall back silently: each post will embed itself and surface its own error.
-			AIIL_Logger::warning( 'Grouped embedding failed; falling back to per-post', array( 'posts' => count( $inputs ), 'error' => $e->getMessage() ) );
-			return 0;
-		}
-
-		// embed_batch() guarantees one vector per input, but verify before trusting the offsets —
-		// a misaligned slice would attach another post's vectors to this one.
-		if ( count( $vectors ) !== count( $flat ) ) {
-			AIIL_Logger::warning( 'Grouped embedding returned a different count; ignoring', array( 'sent' => count( $flat ), 'got' => count( $vectors ) ) );
-			return 0;
-		}
-
-		foreach ( $map as $pid => $slice ) {
-			self::$primed[ $pid ] = array(
-				'hash'    => $inputs[ $pid ]['hash'],
-				'vectors' => array_slice( $vectors, $slice[0], $slice[1] ),
-			);
-		}
-
-		return count( $map );
-	}
-
-	/**
-	 * Hand over primed vectors for this post, once. Keyed by content hash so a post edited
-	 * between priming and indexing is re-embedded rather than given stale vectors.
-	 */
-	protected static function take_primed( $post_id, $content_hash ) {
-		$pid = (int) $post_id;
-		if ( ! isset( self::$primed[ $pid ] ) ) {
-			return null;
-		}
-		$entry = self::$primed[ $pid ];
-		unset( self::$primed[ $pid ] ); // one-shot; keeps memory flat over a long tick
-		return ( $entry['hash'] === $content_hash ) ? $entry['vectors'] : null;
-	}
-
-	/**
-	 * The texts a post would send for embedding, or null when there is nothing to do.
-	 * Shared by index_post() and prime_embeddings() so both agree on what gets embedded.
-	 *
-	 * @return array{hash:string,texts:string[]}|null
-	 */
-	protected static function prepare_embed_input( $post_id ) {
-		$post = get_post( (int) $post_id );
-		if ( ! $post || 'publish' !== $post->post_status || 'post' !== $post->post_type ) {
-			return null;
-		}
-		$passages = self::split_passages( $post->post_content );
-		if ( empty( $passages ) ) {
-			return null;
-		}
-		$title = trim( wp_strip_all_tags( (string) $post->post_title ) );
-		$hash  = md5( $title . '|' . implode( '|', $passages ) );
-
-		if ( self::is_up_to_date( (int) $post_id, $hash ) ) {
-			return null;
-		}
-
-		return array(
-			'hash'  => $hash,
-			'texts' => array_merge( array( $title ), $passages ),
-		);
-	}
-
-	/**
-	 * Already indexed at this exact content, with passages really stored behind it.
-	 * The passage check matters: a recorded count with no rows is the state that makes a post
-	 * look indexed while being unable to host any link.
-	 */
-	protected static function is_up_to_date( $post_id, $content_hash ) {
-		global $wpdb;
-		$existing = self::meta( $post_id );
-		if ( ! $existing || (string) $existing->content_hash !== $content_hash || (int) $existing->passage_count < 1 ) {
-			return false;
-		}
-		$actual = (int) $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT COUNT(*) FROM " . AIIL_DB::passages_table() . " WHERE post_id = %d AND blog_id = %d",
-				(int) $post_id,
-				get_current_blog_id()
-			)
-		);
-		return $actual > 0;
 	}
 
 	public static function delete( $post_id ) {
