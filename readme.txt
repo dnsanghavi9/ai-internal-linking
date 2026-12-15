@@ -4,7 +4,7 @@ Tags: internal links, seo, ai, gemini, embeddings, content
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.15.0
+Stable tag: 2.17.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,6 +80,11 @@ external scheduler drive a site directly, which matters because WP-Cron only fir
 so a low-traffic site can otherwise sit on a full queue indefinitely. Repeat until `done` is true.
 
 == Changelog ==
+
+= 2.17.0 =
+* Fixes false "the API is rate limiting this key" pauses. The queue decided whether a failure was throttling by scanning the error text for words like "quota" and "rate limit" - which matched the plugin's OWN message explaining that a short embedding response is "usually a rate/quota limit". Every incomplete response was therefore misread as throttling and paused the queue for two minutes, even on a key using 3% of its requests-per-minute allowance. A database "disk quota exceeded" error was swallowed the same way instead of being surfaced.
+* Throttling is now identified by HTTP status (429/503) at the point the request fails and tagged explicitly, so an ordinary 400 can never masquerade as a rate limit and a genuine one is never missed.
+* Note on 2.16.0 and 2.16.1: those builds grouped several posts per embedding request and made passage size configurable. They cut API requests but made link placement coarser, because the passage is also the span a link is anchored in - on typical 900-word posts the whole article became a single passage, which defeats passage-level retrieval. Both are withdrawn and indexing behaves exactly as it did in 2.15.0. If you installed either, update to this version and re-index, since the posts indexed under them were stored at a different passage size.
 
 = 2.15.0 =
 * New REST endpoint POST /wp-json/aiil/v1/queue/retry-failed — the REST equivalent of the Dashboard's "Retry failed jobs" button, so a fleet controller can recover abandoned jobs without opening wp-admin. Returns how many were requeued and clears any rate-limit pause.
