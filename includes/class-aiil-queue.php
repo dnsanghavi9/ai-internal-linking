@@ -27,11 +27,18 @@ class AIIL_Queue {
 	 * otherwise a large site indexing hundreds of posts permanently loses every post that
 	 * happened to run while the key was throttled.
 	 */
+	/**
+	 * Marker the provider puts on errors that really are the API throttling us (HTTP 429/503).
+	 * Matching an exact token instead of scanning prose is deliberate: an earlier version looked
+	 * for words like "quota" and "rate limit", which matched our OWN error text explaining that a
+	 * short embedding response is "usually a rate/quota limit". Every incomplete response was then
+	 * misread as throttling and paused the queue for two minutes on a key sitting at 3% of its
+	 * RPM. A database "disk quota exceeded" would have been swallowed the same way.
+	 */
+	const RATE_LIMIT_MARKER = '[rate-limit]';
+
 	public static function is_rate_limit_error( $message ) {
-		return (bool) preg_match(
-			'/\b(?:429|503)\b|RESOURCE_EXHAUSTED|UNAVAILABLE|quota|rate limit|too many requests|overloaded/i',
-			(string) $message
-		);
+		return false !== strpos( (string) $message, self::RATE_LIMIT_MARKER );
 	}
 
 	/** True while we are backing off from a rate limit. */

@@ -74,6 +74,17 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		return $out;
 	}
 
+	/**
+	 * Build an exception for a non-2xx response, marking it when the status really is the API
+	 * throttling us. The queue keys its backoff off that marker rather than guessing from the
+	 * message text, so an ordinary 400 can never masquerade as a rate limit (or the reverse).
+	 */
+	protected static function http_error( $label, $code, $raw, $len = 300 ) {
+		$code   = (int) $code;
+		$marker = ( 429 === $code || 503 === $code ) ? AIIL_Queue::RATE_LIMIT_MARKER . ' ' : '';
+		return new Exception( $marker . $label . ' HTTP ' . $code . ': ' . mb_substr( (string) $raw, 0, $len ) );
+	}
+
 	protected function embed_chunk( array $texts ) {
 		$model = $this->embed_model();
 		$dims  = $this->dimensions();
@@ -107,7 +118,7 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		$code = wp_remote_retrieve_response_code( $response );
 		$raw  = wp_remote_retrieve_body( $response );
 		if ( $code < 200 || $code >= 300 ) {
-			throw new Exception( 'Embedding HTTP ' . $code . ': ' . mb_substr( $raw, 0, 300 ) );
+			throw self::http_error( 'Embedding', $code, $raw, 300 );
 		}
 
 		$decoded = json_decode( $raw, true );
@@ -139,7 +150,7 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		if ( $missing > 0 || $nulls > 0 ) {
 			throw new Exception(
 				sprintf(
-					'Embedding response was incomplete: sent %d texts, usable vectors %d (missing %d, empty %d). Usually a rate/quota limit — the job will retry.',
+					'Embedding response was incomplete: sent %d texts, usable vectors %d (missing %d, empty %d). The job will retry.',
 					count( $texts ),
 					count( $out ) - $nulls,
 					max( 0, $missing ),
@@ -323,7 +334,7 @@ class AIIL_Gemini_Provider implements AIIL_Provider_Interface {
 		}
 
 		if ( $code < 200 || $code >= 300 ) {
-			throw new Exception( 'Gemini HTTP ' . $code . ': ' . mb_substr( (string) $raw, 0, 400 ) );
+			throw self::http_error( 'Gemini', $code, $raw, 400 );
 		}
 
 		$decoded = json_decode( $raw, true );
